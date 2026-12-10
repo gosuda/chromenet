@@ -1253,6 +1253,7 @@ func startRawH2Server(t *testing.T) (string, func() []h2CapturedRequest) {
 		mu       sync.Mutex
 		captured []h2CapturedRequest
 		conns    []net.Conn
+		closed   bool
 	)
 	var wg sync.WaitGroup
 	wg.Add(1)
@@ -1264,6 +1265,11 @@ func startRawH2Server(t *testing.T) (string, func() []h2CapturedRequest) {
 				return
 			}
 			mu.Lock()
+			if closed {
+				mu.Unlock()
+				_ = c.Close()
+				return
+			}
 			conns = append(conns, c)
 			mu.Unlock()
 			wg.Add(1)
@@ -1359,6 +1365,7 @@ func startRawH2Server(t *testing.T) (string, func() []h2CapturedRequest) {
 	t.Cleanup(func() {
 		_ = ln.Close()
 		mu.Lock()
+		closed = true
 		for _, c := range conns {
 			_ = c.Close()
 		}
@@ -1588,6 +1595,8 @@ func TestTransport_HTTP1RawHeaderOrder(t *testing.T) {
 		mu      sync.Mutex
 		headers [][]string
 		aeVals  []string
+		conns   []net.Conn
+		closed  bool
 	)
 	var wg sync.WaitGroup
 	wg.Add(1)
@@ -1598,6 +1607,14 @@ func TestTransport_HTTP1RawHeaderOrder(t *testing.T) {
 			if err != nil {
 				return
 			}
+			mu.Lock()
+			if closed {
+				mu.Unlock()
+				_ = c.Close()
+				return
+			}
+			conns = append(conns, c)
+			mu.Unlock()
 			wg.Add(1)
 			go func(conn net.Conn) {
 				defer wg.Done()
@@ -1644,6 +1661,12 @@ func TestTransport_HTTP1RawHeaderOrder(t *testing.T) {
 	}()
 	t.Cleanup(func() {
 		_ = ln.Close()
+		mu.Lock()
+		closed = true
+		for _, c := range conns {
+			_ = c.Close()
+		}
+		mu.Unlock()
 		wg.Wait()
 	})
 
@@ -1889,6 +1912,7 @@ func TestTransport_TLSClientHelloInvariants(t *testing.T) {
 			return
 		}
 		helloCh <- payload
+		_ = ln.Close()
 	}()
 
 	tr := newTransport(t, client.Options{InsecureSkipVerify: true, DisableQUIC: true})
